@@ -73,6 +73,7 @@ object QuickEvent {
         var end: LocalTime? = null
         var calendarId: String? = null
         var repeat: Rule? = null
+        var tonight = false
 
         var i = 0
         while (i < toks.size) {
@@ -117,7 +118,7 @@ object QuickEvent {
                     w == "tomorrow" || w == "tmr" || w == "tmrw" -> { due = today.plusDays(1); n = 1 }
                     w == "tonight" -> {
                         due = today
-                        if (time == null) time = LocalTime.of(19, 0)
+                        tonight = true
                         n = 1
                     }
                     weekdays.containsKey(w) -> { due = onOrAfter(today, weekdays.getValue(w)); n = 1 }
@@ -205,6 +206,11 @@ object QuickEvent {
             }
         }
 
+        // "Tonight" is 19:00 unless a time was given too; "tonight at 8" is 20:00.
+        val said = time
+        if (tonight && said == null) time = LocalTime.of(19, 0)
+        else if (tonight && said != null && end == null && said.hour in 1..11 && words.none { it == "am" || Regex("\\d.*am").matches(it) }) time = said.plusHours(12)
+
         // A repeat decides the first date (the first that fits, from tomorrow if the time has passed today).
         val r = repeat
         if (r != null && due == null) {
@@ -214,7 +220,6 @@ object QuickEvent {
         if (time != null && due == null) {
             due = if (now != null && !time.isAfter(now)) today.plusDays(1) else today
         }
-
 
         return ParsedEvent(
             title = toks.filterIndexed { k, _ -> !used[k] }.joinToString(" ") { input.substring(it.range) }.trim(),

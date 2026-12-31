@@ -106,4 +106,16 @@ class ModelTest {
         assertEquals(emptyList<Int>(), d.event("b")!!.reminders)
         assertEquals(listOf(15), d.settings.defaultReminders)
     }
+
+    @Test
+    fun everyEventAndCalendarHasItsOwnId() {
+        val text = """{"calendars":[{"id":"c","name":"A"},{"id":"c","name":"B"}],"events":[
+            {"id":"x","title":"Series","date":"2026-10-05"},{"id":"x","title":"Moved","date":"2026-10-13"}]}"""
+        val data = Data.fromJson(JSONObject(text))
+        assertEquals(1, data.calendars.size)
+        assertEquals(listOf("Series", "Moved"), data.events.map { it.title })
+        assertEquals(2, data.events.map { it.id }.toSet().size)
+        // The same ids each time the file is read, so reminders keep finding their events.
+        assertEquals(listOf("x", "x/2"), data.events.map { it.id })
+    }
 }

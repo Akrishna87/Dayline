@@ -4,6 +4,7 @@ import io.github.akrishna87.dayline.model.Availability
 import io.github.akrishna87.dayline.model.Event
 import io.github.akrishna87.dayline.model.Freq
 import io.github.akrishna87.dayline.model.Ics
+import io.github.akrishna87.dayline.model.Recurrence
 import io.github.akrishna87.dayline.model.Rule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -120,5 +121,89 @@ class IcsTest {
         // 09:00 in New York is 13:00 UTC; 90 minutes long.
         assertEquals(LocalTime.of(13, 0), e[1].start)
         assertEquals(LocalTime.of(14, 30), e[1].end)
+    }
+
+    private fun event(vararg lines: String) = Ics.import((listOf("BEGIN:VEVENT") + lines + "END:VEVENT").joinToString("\r\n"), "c", utc)
+
+    @Test
+    fun aChangedOccurrenceReplacesItsDayInTheSeries() {
+        // Google Calendar writes a moved occurrence, and a cancelled one, as events with the series' UID.
+        val e = Ics.import(
+            """
+            BEGIN:VEVENT
+            UID:abc@google.com
+            DTSTART;TZID=America/New_York:20261005T220000
+            DTEND;TZID=America/New_York:20261005T230000
+            RRULE:FREQ=WEEKLY;BYDAY=MO
+            SUMMARY:Call
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:abc@google.com
+            RECURRENCE-ID;TZID=America/New_York:20261012T220000
+            DTSTART;TZID=America/New_York:20261013T220000
+            DTEND;TZID=America/New_York:20261013T230000
+            SUMMARY:Call (moved)
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:abc@google.com
+            RECURRENCE-ID:20261020T020000Z
+            DTSTART;TZID=America/New_York:20261019T220000
+            STATUS:CANCELLED
+            END:VEVENT
+            """.trimIndent(), "c", utc,
+        )
+        assertEquals(listOf("Call", "Call (moved)"), e.map { it.title })
+        assertEquals(2, e.map { it.id }.toSet().size)
+        assertEquals(listOf(LocalDate.of(2026, 10, 12), LocalDate.of(2026, 10, 19)), e[0].skipped)
+        // Still 22:00 on Mondays in New York, which is Tuesday in UTC.
+        assertEquals("America/New_York", e[0].zone)
+        assertEquals(LocalTime.of(22, 0), e[0].start)
+        assertEquals(LocalDate.of(2026, 10, 6), Recurrence.occurrence(e[0], e[0].date, utc).startDay)
+    }
+
+    @Test
+    fun aRepeatsLastDayIsReadAndWrittenInTheEventsZone() {
+        val ny = ZoneId.of("America/New_York")
+        // 04:59:59 UTC on the 31st is still the 30th in New York.
+        assertEquals(LocalDate.of(2026, 12, 30), Rule.fromRRule("FREQ=DAILY;UNTIL=20261231T045959Z", ny)!!.until)
+        assertEquals("FREQ=DAILY;UNTIL=20261231T045959Z", Rule(Freq.DAILY, until = LocalDate.of(2026, 12, 30)).toRRule(LocalDate.of(2026, 12, 1), ny))
+    }
+
+    @Test
+    fun badRulesAreRefused() {
+        // Day 0 of a month doesn't exist, and used to crash the app whenever it opened.
+        assertNull(Rule.fromRRule("FREQ=MONTHLY;BYMONTHDAY=0"))
+        assertNull(Rule.fromRRule("FREQ=MONTHLY;BYMONTHDAY=-2"))
+        assertNull(Rule.fromRRule("FREQ=MONTHLY;BYDAY=-2FR"))
+        assertNull(Rule.fromRRule("FREQ=MONTHLY;BYMONTH=1,6"))
+        assertNull(Rule.fromJson(Rule(Freq.MONTHLY, monthDay = 0).toJson().put("monthDay", -5))!!.monthDay)
+        assertEquals(Rule.workdays(), Rule.fromRRule("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR"))
+        val e = event("DTSTART:20261001T090000Z", "RRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=2", "SUMMARY:Board").single()
+        assertNull(e.rule)
+        assertTrue(e.notes.contains("BYSETPOS=2"))
+    }
+
+    @Test
+    fun backslashesAndEmojiSurvive() {
+        assertEquals("C:\\new, folder", Ics.unescape(Ics.escape("C:\\new, folder")))
+        for (pad in 60..75) {
+            val title = "x".repeat(pad) + "🎉🎉🎉"
+            val bytes = Ics.export(listOf(Event(title = title, date = LocalDate.of(2026, 10, 1)))).toByteArray()
+            assertEquals(title, Ics.import(bytes.decodeToString(), "c", utc).single().title)
+        }
+    }
+
+    @Test
+    fun lengthsAndNotifications() {
+        // No end: an hour, into the next day if need be.
+        assertEquals(LocalDate.of(2026, 10, 2), event("DTSTART:20261001T233000Z").single().endDate)
+        assertEquals(LocalDate.of(2026, 10, 3), event("DTSTART;VALUE=DATE:20261001", "DURATION:P3D").single().endDate)
+        fun alarm(start: String, trigger: String) = event(start, "BEGIN:VALARM", "TRIGGER:$trigger", "END:VALARM").single().reminders
+        // All day: 09:00 the day before, and 09:00 on the day.
+        assertEquals(listOf(1440), alarm("DTSTART;VALUE=DATE:20261001", "-PT15H"))
+        assertEquals(listOf(0), alarm("DTSTART;VALUE=DATE:20261001", "PT9H"))
+        // After the start isn't before it.
+        assertEquals(emptyList<Int>(), alarm("DTSTART:20261001T090000Z", "PT15M"))
+        assertEquals(emptyList<Int>(), alarm("DTSTART:20261001T090000Z", "-PT99999999999M").filter { it > 0 })
     }
 }

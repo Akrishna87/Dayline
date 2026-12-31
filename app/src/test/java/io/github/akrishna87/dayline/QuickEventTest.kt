@@ -87,4 +87,15 @@ class QuickEventTest {
         assertEquals(LocalDate.of(2026, 10, 13), parse("Club every 2nd tue").date)
         assertEquals(Rule(Freq.MONTHLY, monthDay = -1), parse("Payday every last day").repeat)
     }
+
+    @Test
+    fun tonightWithATime() {
+        val day = LocalDate.of(2026, 10, 14)
+        fun time(text: String) = QuickEvent.parse(text, day).let { it.title to it.start }
+        assertEquals("Dinner" to LocalTime.of(19, 0), time("Dinner tonight"))
+        assertEquals("Dinner" to LocalTime.of(20, 0), time("Dinner tonight 8pm"))
+        assertEquals("Dinner" to LocalTime.of(20, 0), time("Dinner tonight at 8"))
+        assertEquals("Dinner" to LocalTime.of(21, 30), time("Dinner tonight 9:30"))
+        assertEquals("Film" to LocalTime.of(18, 30), time("Film 6:30pm tonight"))
+    }
 }

@@ -45,18 +45,18 @@ object Recurrence {
     }
 
     /** The days (in the event's zone) [e] starts on, from a little before [from] to a little after [to]. */
-    private fun startDays(e: Event, from: LocalDate, to: LocalDate): List<LocalDate> {
+    private fun startDays(e: Event, from: LocalDate, to: LocalDate, limit: Int): List<LocalDate> {
         // A day either side covers time zone shifts; the span covers events still going on.
         val a = from.minusDays(e.spanDays + 1)
         val b = to.plusDays(1)
         val r = e.rule
-        val days = if (r == null) listOf(e.date).filter { !it.isBefore(a) && !it.isAfter(b) } else r.starts(e.date, a, b)
+        val days = if (r == null) listOf(e.date).filter { !it.isBefore(a) && !it.isAfter(b) } else r.starts(e.date, a, b, limit)
         return if (e.skipped.isEmpty()) days else days.filter { it !in e.skipped }
     }
 
     /** Every occurrence of [e] that shows on a day in [from]..[to]. */
-    fun occurrences(e: Event, from: LocalDate, to: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Occurrence> =
-        startDays(e, from, to).map { occurrence(e, it, zone) }.filter { !it.endDay.isBefore(from) && !it.startDay.isAfter(to) }
+    fun occurrences(e: Event, from: LocalDate, to: LocalDate, zone: ZoneId = ZoneId.systemDefault(), limit: Int = 2000): List<Occurrence> =
+        startDays(e, from, to, limit).map { occurrence(e, it, zone) }.filter { !it.endDay.isBefore(from) && !it.startDay.isAfter(to) }
 
     /** The days [e] starts on whose occurrence touches [from]..[to]. */
     fun startsBetween(e: Event, from: LocalDate, to: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<LocalDate> =
@@ -96,7 +96,8 @@ object Recurrence {
         val longest = e.reminders.max().toLong()
         // Occurrences up to the longest notification ahead (and a little), in time order.
         val from = now.toLocalDate()
-        val upcoming = occurrences(e, from.minusDays(1), from.plusDays(longest / 1440 + 400), zone).sortedBy { it.start }.take(60)
+        // Far enough ahead for a one-off event years away, or one that repeats every few years.
+        val upcoming = occurrences(e, from.minusDays(1), from.plusYears(12).plusDays(longest / 1440), zone, limit = 60).sortedBy { it.start }
         var best: Pair<LocalDateTime, Occurrence>? = null
         for (o in upcoming) {
             val base = if (o.allDay) LocalDateTime.of(o.startDay, allDayAt) else o.start

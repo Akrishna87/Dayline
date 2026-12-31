@@ -4,6 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
@@ -83,6 +86,18 @@ data class Rule(
         else -> from
     }
 
+    /**
+     * The rule once an occurrence on [from] is moved to [to]: a repeat on that weekday, or on that
+     * day of the month, moves with it, so "weekly on Mon" moved to a Tuesday becomes "weekly on Tue".
+     */
+    fun moved(from: LocalDate, to: LocalDate): Rule = when {
+        from == to -> this
+        freq == Freq.WEEKLY && weekdays.isNotEmpty() && to.dayOfWeek !in weekdays -> copy(weekdays = weekdays - from.dayOfWeek + to.dayOfWeek)
+        freq == Freq.MONTHLY && nth != null -> copy(weekdays = setOf(to.dayOfWeek), nth = nthOf(to))
+        freq == Freq.MONTHLY && monthDay != null && !(monthDay == -1 && to.dayOfMonth == to.lengthOfMonth()) -> copy(monthDay = to.dayOfMonth)
+        else -> this
+    }
+
     /** The first day of the [k]th period (day, week, month or year) after the one [first] is in. */
     private fun periodStart(first: LocalDate, k: Long): LocalDate = when (freq) {
         Freq.DAILY -> first.plusDays(k * interval)
@@ -147,8 +162,11 @@ data class Rule(
             (until?.let { " until " + DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(it) } ?: "")
     }
 
-    /** The RRULE value, without the "RRULE:" prefix: FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20261231. */
-    fun toRRule(first: LocalDate, untilSuffix: String = ""): String {
+    /**
+     * The RRULE value, without the "RRULE:" prefix: FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20261231.
+     * An event with times needs its [zone]: its UNTIL has to be a moment in UTC, or other calendars drop the last day.
+     */
+    fun toRRule(first: LocalDate, zone: ZoneId? = null): String {
         val parts = mutableListOf("FREQ=${freq.name}")
         if (interval > 1) parts += "INTERVAL=$interval"
         when (freq) {
@@ -160,7 +178,8 @@ data class Rule(
             else -> {}
         }
         if (count != null) parts += "COUNT=$count"
-        else if (until != null) parts += "UNTIL=" + DateTimeFormatter.BASIC_ISO_DATE.format(until) + untilSuffix
+        else if (until != null) parts += "UNTIL=" + 
+            (if (zone == null) DateTimeFormatter.BASIC_ISO_DATE.format(until) else utcStamp.format(until.atTime(23, 59, 59).atZone(zone).withZoneSameInstant(ZoneOffset.UTC)))
         return parts.joinToString(";")
     }
 
@@ -174,6 +193,11 @@ data class Rule(
         .put("count", count ?: 0)
 
     companion object {
+        /** What [monthDay] and [nth] can be; a day that isn't one would crash the app each time it opened. */
+        private val MONTH_DAYS = setOf(-1) + (1..31)
+        private val NTHS = setOf(-1) + (1..5)
+        private val utcStamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+
         val WORKDAYS = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY)
 
         fun daily() = Rule(Freq.DAILY)
@@ -218,8 +242,9 @@ data class Rule(
         /**
          * Reads an RRULE (with or without "RRULE:"). Handles what calendars use day to day; returns
          * null for anything it can't represent (several BYMONTHDAYs, BYSETPOS, hourly rules…).
+         * An UNTIL in UTC is the day it falls on in [zone], the event's own.
          */
-        fun fromRRule(text: String): Rule? {
+        fun fromRRule(text: String, zone: ZoneId = ZoneOffset.UTC): Rule? {
             val fields = text.trim().removePrefix("RRULE:").split(';').mapNotNull {
                 val i = it.indexOf('=')
                 if (i <= 0) null else it.substring(0, i).uppercase() to it.substring(i + 1)
@@ -228,10 +253,17 @@ data class Rule(
             val known = setOf("FREQ", "INTERVAL", "BYDAY", "BYMONTHDAY", "UNTIL", "COUNT", "WKST", "BYMONTH")
             if (fields.keys.any { it !in known }) return null
             val interval = fields["INTERVAL"]?.toIntOrNull()?.coerceIn(1, 999) ?: 1
-            val until = fields["UNTIL"]?.take(8)?.let { runCatching { LocalDate.parse(it, DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull() }
+            // Only a yearly rule's month is always the first date's month.
+            if ("BYMONTH" in fields && (freq != Freq.YEARLY || fields.getValue("BYMONTH").contains(','))) return null
+            val until = fields["UNTIL"]?.let { u ->
+                runCatching {
+                    if (u.endsWith("Z")) LocalDateTime.parse(u, utcStamp).atZone(ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDate()
+                    else LocalDate.parse(u.take(8), DateTimeFormatter.BASIC_ISO_DATE)
+                }.getOrNull()
+            }
             val count = fields["COUNT"]?.toIntOrNull()?.takeIf { it > 0 }
             val byDay = fields["BYDAY"]?.split(',')?.map { it.trim() }.orEmpty()
-            val monthDay = fields["BYMONTHDAY"]?.let { v -> if (v.contains(',')) return null else v.toIntOrNull() }
+            val monthDay = fields["BYMONTHDAY"]?.let { v -> v.toIntOrNull()?.takeIf { it in MONTH_DAYS } ?: return null }
             return when (freq) {
                 Freq.WEEKLY -> {
                     val days = byDay.map { d -> codes.entries.firstOrNull { it.value == d.takeLast(2).uppercase() }?.key ?: return null }.toSet()
@@ -244,12 +276,18 @@ data class Rule(
                         val m = Regex("([+-]?\\d)([A-Z]{2})").matchEntire(d.uppercase()) ?: return null
                         val day = codes.entries.firstOrNull { it.value == m.groupValues[2] }?.key ?: return null
                         val n = m.groupValues[1].toInt()
-                        Rule(freq, interval, setOf(day), nth = if (n < 0) -1 else n, until = until, count = count)
+                        if (n !in NTHS) return null
+                        Rule(freq, interval, setOf(day), nth = n, until = until, count = count)
                     } else {
-                        Rule(freq, interval, monthDay = monthDay?.let { if (it < 0) -1 else it }, until = until, count = count)
+                        Rule(freq, interval, monthDay = monthDay, until = until, count = count)
                     }
                 }
-                Freq.DAILY -> if (byDay.isNotEmpty() || monthDay != null) null else Rule(freq, interval, until = until, count = count)
+                Freq.DAILY -> when {
+                    // "Every day that's Mon to Fri", as some calendars write a weekly rule.
+                    byDay.isNotEmpty() && interval == 1 && monthDay == null -> fromRRule(text.replace("FREQ=DAILY", "FREQ=WEEKLY", true), zone)
+                    byDay.isNotEmpty() || monthDay != null -> null
+                    else -> Rule(freq, interval, until = until, count = count)
+                }
                 Freq.YEARLY -> if (byDay.isNotEmpty()) null else Rule(freq, interval, until = until, count = count)
             }
         }
@@ -263,8 +301,8 @@ data class Rule(
                 freq = freq,
                 interval = o.optInt("interval", 1).coerceIn(1, 999),
                 weekdays = days,
-                monthDay = o.optInt("monthDay", 0).takeIf { it != 0 },
-                nth = o.optInt("nth", 0).takeIf { it != 0 },
+                monthDay = o.optInt("monthDay", 0).takeIf { it in MONTH_DAYS },
+                nth = o.optInt("nth", 0).takeIf { it in NTHS },
                 until = o.optString("until").takeIf { it.isNotEmpty() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
                 count = o.optInt("count", 0).takeIf { it > 0 },
             )

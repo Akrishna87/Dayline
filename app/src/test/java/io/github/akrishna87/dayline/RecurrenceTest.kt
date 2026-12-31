@@ -132,4 +132,26 @@ class RecurrenceTest {
         assertEquals(LocalDateTime.of(d(10, 19), LocalTime.of(9, 0)), Recurrence.nextReminder(allDay, LocalDateTime.of(d(10, 12), LocalTime.of(9, 0)), LocalTime.of(9, 0), utc)?.first)
         assertNull(Recurrence.nextReminder(e.copy(reminders = emptyList()), LocalDateTime.of(d(10, 12), LocalTime.of(9, 0)), zone = utc))
     }
+
+    @Test
+    fun aMovedOccurrenceTakesItsRuleAlong() {
+        // 5 Oct 2026 is a Monday.
+        assertEquals(Rule.weekly(DayOfWeek.TUESDAY), Rule.weekly(DayOfWeek.MONDAY).moved(d(10, 5), d(10, 6)))
+        assertEquals(setOf(DayOfWeek.MONDAY, DayOfWeek.FRIDAY), Rule(Freq.WEEKLY, weekdays = setOf(DayOfWeek.MONDAY, DayOfWeek.THURSDAY)).moved(d(10, 8), d(10, 9)).weekdays)
+        assertEquals(Rule.workdays(), Rule.workdays().moved(d(10, 8), d(10, 12)))
+        assertEquals(Rule.monthly(6), Rule.monthly(5).moved(d(10, 5), d(10, 6)))
+        val second = Rule(Freq.MONTHLY, weekdays = setOf(DayOfWeek.TUESDAY), nth = 2)
+        assertEquals(Rule(Freq.MONTHLY, weekdays = setOf(DayOfWeek.WEDNESDAY), nth = 3), second.moved(d(10, 13), d(10, 21)))
+        assertEquals(Rule.daily(), Rule.daily().moved(d(10, 5), d(10, 6)))
+    }
+
+    @Test
+    fun notificationsAreFoundYearsAhead() {
+        val now = LocalDateTime.of(d(10, 1), LocalTime.NOON)
+        val passport = Event(title = "Passport", date = d(3, 1, 2030), start = LocalTime.of(9, 0), reminders = listOf(0))
+        assertEquals(LocalDateTime.of(d(3, 1, 2030), LocalTime.of(9, 0)), Recurrence.nextReminder(passport, now, zone = utc)?.first)
+        val leap = Event(title = "Leapling", date = d(2, 29, 2024), rule = Rule.yearly(), reminders = listOf(0))
+        assertEquals(d(2, 29, 2028), Recurrence.nextReminder(leap, now, zone = utc)?.second?.day)
+        assertNull(Recurrence.nextReminder(passport.copy(date = d(3, 1)), now, zone = utc))
+    }
 }

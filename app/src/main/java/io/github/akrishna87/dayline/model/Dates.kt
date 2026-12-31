@@ -31,9 +31,6 @@ object Dates {
     fun timeFormatter(is24Hour: Boolean, locale: Locale = Locale.getDefault()): DateTimeFormatter =
         DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
 
-    fun monthTitle(month: YearMonth, today: LocalDate, locale: Locale = Locale.getDefault()): String =
-        DateTimeFormatter.ofPattern(if (month.year == today.year) "MMMM" else "MMMM yyyy", locale).format(month)
-
     /** "Today", "Tomorrow", "Yesterday", a weekday within the next week, otherwise "9 Oct" (with the year if it's another year). */
     fun dayLabel(day: LocalDate, today: LocalDate, locale: Locale = Locale.getDefault()): String {
         val days = ChronoUnit.DAYS.between(today, day)

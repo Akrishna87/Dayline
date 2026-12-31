@@ -203,9 +203,6 @@ data class Settings(
     /** Dayline has asked once for permission to post notifications. */
     val askedNotifications: Boolean = false,
 ) {
-    /** Kept for Dayline 1's single default reminder (first of [defaultReminders]). */
-    val defaultReminder: Int? get() = defaultReminders.firstOrNull()
-
     fun toJson(): JSONObject = JSONObject()
         .put("theme", theme.name)
         .put("weekStartsSunday", weekStartsSunday)
@@ -274,9 +271,13 @@ data class Data(
 
     companion object {
         fun fromJson(o: JSONObject): Data {
-            val calendars = o.optJSONArray("calendars").objects().map(EventCalendar::fromJson).ifEmpty { listOf(EventCalendar.Personal) }
+            val calendars = o.optJSONArray("calendars").objects().map(EventCalendar::fromJson).distinctBy { it.id }.ifEmpty { listOf(EventCalendar.Personal) }
             val first = calendars.minBy { it.createdAt }.id
+            // Imports used to give a series and its changed occurrences one id; every event needs its own.
+            val seen = HashSet<String>()
             val events = o.optJSONArray("events").objects().mapNotNull(Event::fromJson).map { e ->
+                if (seen.add(e.id)) e else e.copy(id = generateSequence(2) { it + 1 }.map { "${e.id}/$it" }.first(seen::add))
+            }.map { e ->
                 // An event whose calendar is gone moves to the first calendar.
                 if (calendars.any { it.id == e.calendarId }) e else e.copy(calendarId = first)
             }
