@@ -4,6 +4,8 @@ Dayline is a **calendar app** with what you'd expect from Google Calendar: sched
 3-day, week and month views, repeating events, notifications, time zones, `.ics` import and
 export, and widgets. Everything stays on your phone: there are no accounts, no ads and no
 internet access.
+Android's cloud backup leaves your events out too, so export a backup (Settings) to keep a
+copy somewhere else.
 
 It is one of three separate apps that work alike:
 [**Doable**](https://github.com/Akrishna87/doable) (tasks), **Dayline** (calendar) and
