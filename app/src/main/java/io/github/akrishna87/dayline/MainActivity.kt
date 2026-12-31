@@ -23,7 +23,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Store.init(this)
-        handle(intent)
+        // Alarms are lost when the app is force-stopped, so opening it puts them back.
+        Reminders.sync(this, Store.data.value)
+        // Only a fresh start: not when Android rebuilds the screen, or it's reopened from Recents with an old request.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handle(intent)
         setContent { DaylineApp() }
     }
 
@@ -32,15 +35,14 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    private fun handle(intent: Intent?) {
-        if (intent == null) return
+    private fun handle(intent: Intent) {
         val day = intent.getStringExtra(EXTRA_OPEN_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         val id = intent.getStringExtra(EXTRA_OPEN_EVENT)
         val ics = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" }
+            Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> stream(intent)
             else -> null
-        }
+        }?.takeIf { it.scheme == "content" }
         launch.value = when {
             ics != null -> LaunchRequest.ImportIcs(ics)
             id != null -> LaunchRequest.OpenEvent(id, day)

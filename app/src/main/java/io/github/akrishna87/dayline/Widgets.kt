@@ -22,7 +22,7 @@ object Widgets {
     private const val ROWS = 8
 
     fun refresh(context: Context) {
-        val manager = AppWidgetManager.getInstance(context)
+        val manager = AppWidgetManager.getInstance(context) ?: return // Not every device has widgets.
         val schedule = manager.getAppWidgetIds(ComponentName(context, ScheduleWidget::class.java))
         if (schedule.isNotEmpty()) renderSchedule(context, manager, schedule)
         val month = manager.getAppWidgetIds(ComponentName(context, MonthWidget::class.java))
@@ -72,7 +72,8 @@ object Widgets {
         val ws = Dates.weekStart(d.settings)
         val grid = Dates.monthGrid(month, ws)
         val busy = Recurrence.between(d.visibleEvents, grid.first().first(), grid.last().last()).flatMap { o ->
-            generateSequence(o.startDay) { it.plusDays(1) }.takeWhile { !it.isAfter(o.endDay) }.toList()
+            val last = minOf(o.endDay, grid.last().last())
+            generateSequence(maxOf(o.startDay, grid.first().first())) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.toList()
         }.toSet()
         val views = RemoteViews(context.packageName, R.layout.widget_month)
         views.setTextViewText(R.id.widget_title, DateTimeFormatter.ofPattern("MMMM yyyy").format(month))

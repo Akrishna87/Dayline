@@ -31,36 +31,58 @@ object Reminders {
     private const val CHANNEL = "events"
     private const val PREFS = "reminders"
     private const val KEY_SCHEDULED = "scheduled"
-    const val ACTION_REMIND = "io.github.akrishna87.dayline.REMIND"
-    const val EXTRA_EVENT = "event"
-    const val EXTRA_DAY = "day"
 
+    /** The alarms that are set, as "time day id". */
+    private const val KEY_PENDING = "pending"
+
+    /** Android refuses an app more than 500 alarms; the rest are set as these go off. */
+    private const val MAX_ALARMS = 400
+
+    /** How late a reminder still shows once its event is over. */
+    private const val LATE_MS = 60 * 60_000L
+    const val ACTION_REMIND = "io.github.akrishna87.dayline.REMIND"
+
+    /** Shows the reminders that have come due, then sets an alarm for the next one of each event. */
     fun sync(context: Context, data: Data) {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val before = prefs.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty()
         val now = LocalDateTime.now()
+        val nowMs = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
-        val wanted: Map<String, Pair<Long, LocalDate>> = if (!data.settings.reminders) {
-            emptyMap()
-        } else {
-            data.visibleEvents.mapNotNull { e ->
-                val (at, o) = Recurrence.nextReminder(e, now, data.settings.allDayReminderAt, zone)?.takeIf { it.first.isBefore(now.plusDays(90)) } ?: return@mapNotNull null
-                e.id to (at.atZone(zone).toInstant().toEpochMilli() to o.day)
-            }.toMap()
+        val events = if (data.settings.reminders) data.visibleEvents else emptyList()
+        // Android delays alarms while the phone sleeps, and drops them while it's off. Setting an event's
+        // next alarm replaces one that is late, so what's due is shown here, whatever woke the app.
+        val byId = events.associateBy { it.id }
+        for (entry in prefs.getStringSet(KEY_PENDING, emptySet()).orEmpty()) {
+            val (at, day, id) = entry.split(' ', limit = 3).takeIf { it.size == 3 } ?: continue
+            val due = at.toLongOrNull()?.takeIf { it <= nowMs } ?: continue
+            val event = byId[id] ?: continue
+            val o = Recurrence.occurrence(event, LocalDate.parse(day), zone)
+            if (o.day !in event.skipped && (o.end.isAfter(now) || nowMs - due < LATE_MS)) show(context, event, o.day, data)
         }
-        for (id in before - wanted.keys) alarms.cancel(alarm(context, id, null))
-        for ((id, v) in wanted) {
-            val (at, day) = v
+        fun millis(at: LocalDateTime) = at.atZone(zone).toInstant().toEpochMilli()
+        val wanted = events.mapNotNull { e ->
+            fun next(after: LocalDateTime) = Recurrence.nextReminder(e, after, data.settings.allDayReminderAt, zone)
+            // When the clocks go back an hour repeats, so a time that is still to come can already have been.
+            val (at, o) = next(now)?.let { if (millis(it.first) <= nowMs) next(it.first) else it } ?: return@mapNotNull null
+            Triple(millis(at), o.day, e.id)
+        }.sortedBy { it.first }.take(MAX_ALARMS)
+        val ids = wanted.map { it.third }.toSet()
+        for (id in before - ids) alarms.cancel(alarm(context, id))
+        for ((at, _, id) in wanted) {
             runCatching {
                 if (canScheduleExact(context)) {
-                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id, day))
+                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id))
                 } else {
-                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id, day))
+                    alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id))
                 }
             }
         }
-        prefs.edit().putStringSet(KEY_SCHEDULED, wanted.keys).apply()
+        prefs.edit()
+            .putStringSet(KEY_SCHEDULED, ids)
+            .putStringSet(KEY_PENDING, wanted.map { (at, day, id) -> "$at $day $id" }.toSet())
+            .apply()
     }
 
     fun canScheduleExact(context: Context): Boolean =
@@ -70,23 +92,21 @@ object Reminders {
         (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    /** The alarm for an event. The data URI makes each event's alarm its own, whatever day it carries. */
-    private fun alarm(context: Context, id: String, day: LocalDate?): PendingIntent = PendingIntent.getBroadcast(
+    /** The alarm for an event. The data URI makes each event's alarm its own. */
+    private fun alarm(context: Context, id: String): PendingIntent = PendingIntent.getBroadcast(
         context, id.hashCode(),
         Intent(context, ReminderReceiver::class.java)
             .setAction(ACTION_REMIND)
-            .setData(Uri.parse("dayline://event/$id"))
-            .putExtra(EXTRA_EVENT, id)
-            .putExtra(EXTRA_DAY, day?.toString()),
+            .setData(Uri.parse("dayline://event/$id")),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun show(context: Context, event: Event, day: LocalDate, data: Data) {
+    private fun show(context: Context, event: Event, day: LocalDate, data: Data) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Event reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "A notification before an event starts"
@@ -126,13 +146,7 @@ object Reminders {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Store.init(context)
-        val d = Store.data.value
-        if (intent.action == Reminders.ACTION_REMIND) {
-            val event = d.event(intent.getStringExtra(Reminders.EXTRA_EVENT))
-            val day = intent.getStringExtra(Reminders.EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            if (event != null && day != null && d.settings.reminders && day !in event.skipped) Reminders.show(context, event, day, d)
-        }
-        // Either way, line up the next reminder of every event.
-        Reminders.sync(context, d)
+        Reminders.sync(context, Store.data.value)
+        Widgets.refresh(context)
     }
 }

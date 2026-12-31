@@ -1,6 +1,8 @@
 package io.github.akrishna87.dayline
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import io.github.akrishna87.dayline.model.Data
 import io.github.akrishna87.dayline.model.Event
 import io.github.akrishna87.dayline.model.EventCalendar
@@ -10,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
@@ -26,39 +30,56 @@ object Store {
     val data: StateFlow<Data> = state
 
     private val writer = Executors.newSingleThreadExecutor()
-    private var file: File? = null
+    private var file: AtomicFile? = null
     private lateinit var app: Context
 
     @Synchronized
     fun init(context: Context) {
         if (file != null) return
         app = context.applicationContext
-        val f = File(app.filesDir, "dayline.json")
+        val base = File(app.filesDir, "dayline.json")
+        val f = AtomicFile(base)
         file = f
-        val loaded = runCatching { if (f.exists()) Data.fromJson(JSONObject(f.readText())) else null }.getOrNull()
+        val loaded = try {
+            Data.fromJson(JSONObject(f.readFully().decodeToString()))
+        } catch (e: FileNotFoundException) {
+            null
+        } catch (e: Exception) {
+            // Keep a file that can't be read: starting afresh would write over the user's events.
+            Log.e("Dayline", "dayline.json can't be read; keeping a copy", e)
+            runCatching { base.copyTo(File(app.filesDir, "dayline.unreadable.json"), overwrite = true) }
+            null
+        }
         state.value = loaded ?: Data.firstRun()
-        if (loaded == null || !runCatching { f.readText() }.getOrDefault("").contains("\"version\":2")) write(state.value)
+        if (loaded == null) write(state.value)
     }
 
     fun update(transform: (Data) -> Data) {
-        val next = synchronized(this) { transform(state.value).also { state.value = it } }
-        write(next)
+        // Queued inside the lock, so the file always ends up with the newest state.
+        val next = synchronized(this) { transform(state.value).also { state.value = it; write(it) } }
         Reminders.sync(app, next)
         Widgets.refresh(app)
     }
 
-    /** Replaces everything, for restoring a backup. */
-    fun replaceAll(d: Data) = update { d }
+    /** Replaces everything, for restoring a backup. Whether this phone was asked about notifications stays as it is. */
+    fun replaceAll(d: Data) = update { now -> d.copy(settings = d.settings.copy(askedNotifications = now.settings.askedNotifications)) }
 
     private fun write(d: Data) {
         val f = file ?: return
         val json = d.toJson().toString()
         writer.execute {
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(json)
-            if (!tmp.renameTo(f)) {
-                f.writeText(json)
-                tmp.delete()
+            // A full disk mustn't crash the app or damage the last good save.
+            try {
+                val out = f.startWrite()
+                try {
+                    out.write(json.toByteArray())
+                    f.finishWrite(out)
+                } catch (e: IOException) {
+                    f.failWrite(out)
+                    throw e
+                }
+            } catch (e: IOException) {
+                Log.e("Dayline", "Couldn't save", e)
             }
         }
     }
@@ -106,10 +127,12 @@ object Store {
     fun saveOccurrence(original: Event, day: LocalDate, changed: Event, scope: Scope): List<String> {
         val made = mutableListOf<String>()
         update { d ->
+            // How far the edit moved the occurrence; the days taken out of the series move with it.
+            val shift = ChronoUnit.DAYS.between(day, changed.date)
             when {
-                original.rule == null || scope == Scope.ALL -> {
+                // "This and following" from the first occurrence is the whole series.
+                original.rule == null || scope == Scope.ALL || (scope == Scope.FOLLOWING && !day.isAfter(original.date)) -> {
                     // A date moved within the edit (day → changed.date) moves the series' first date the same amount.
-                    val shift = ChronoUnit.DAYS.between(day, changed.date)
                     val first = original.date.plusDays(shift)
                     val ev = if (original.rule == null) changed else changed.copy(
                         id = original.id,
@@ -126,20 +149,16 @@ object Store {
                 }
                 else -> {
                     val r = original.rule!!
-                    if (!day.isAfter(original.date)) {
-                        d.copy(events = d.events.map { if (it.id == original.id) changed.copy(id = original.id) else it })
-                    } else {
-                        // Occurrences already used up by the old series come off a count.
-                        val used = r.count?.let { r.starts(original.date, original.date, day.minusDays(1)).size }
-                        val rest = changed.copy(
-                            id = newId(),
-                            rule = changed.rule?.let { nr -> if (used != null && nr.count != null) nr.copy(count = (nr.count - used).coerceAtLeast(1)) else nr },
-                            skipped = original.skipped.filter { it.isAfter(day) },
-                            createdAt = System.currentTimeMillis(),
-                        )
-                        made += rest.id
-                        d.copy(events = d.events.map { if (it.id == original.id) it.copy(rule = r.copy(until = day.minusDays(1), count = null)) else it } + rest)
-                    }
+                    // Occurrences already used up by the old series come off a count.
+                    val used = r.count?.let { r.starts(original.date, original.date, day.minusDays(1)).size }
+                    val rest = changed.copy(
+                        id = newId(),
+                        rule = changed.rule?.let { nr -> if (used != null && nr.count != null) nr.copy(count = (nr.count - used).coerceAtLeast(1)) else nr },
+                        skipped = original.skipped.filter { it.isAfter(day) }.map { it.plusDays(shift) },
+                        createdAt = System.currentTimeMillis(),
+                    )
+                    made += rest.id
+                    d.copy(events = d.events.map { if (it.id == original.id) it.copy(rule = r.copy(until = day.minusDays(1), count = null)) else it } + rest)
                 }
             }
         }
