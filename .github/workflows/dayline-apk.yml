@@ -30,8 +30,10 @@ jobs:
         run: ./gradlew --no-daemon --stacktrace testReleaseUnitTest assembleRelease
       - name: Sign the APK
         env:
-          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          UNUSED: ""
         run: |
+          export RELEASE_KEY_PASSWORD="$(openssl rand -hex 24)"
+          bash ci/make-key.sh
           built=app/build/outputs/apk/release/app-release.apk
           bash ci/sign.sh "$built" Dayline.apk
           # Signed with only the old public key: the emulator test checks that phones refuse it.
