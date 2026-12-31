@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs inside the Android emulator job: adds an event in plain words, makes it repeat weekly,
 # adds an all-day event, deletes one occurrence, tries the week view, adds a calendar, searches, and switches to the dark theme.
-# Usage: smoke-test.sh <apk> <output dir> [the previous release's apk, to update from]
+# Given one signed with only the old public key too, checks that it can't replace this one.
+# Usage: smoke-test.sh <apk> <output dir> [the previous release's apk, to update from] [old key apk]
 set -euo pipefail
 
 APK="$1"
@@ -72,6 +73,11 @@ if [ -f "${3:-}" ]; then
   adb shell am force-stop "$PKG"
 fi
 adb install -r "$APK" || fail "it doesn't install over the previous release"
+if [ -f "${4:-}" ]; then
+  said=$(adb install -r "$4" 2>&1) && fail "an APK signed with the old public key still installs over this one"
+  grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE <<< "$said" || fail "the old-key APK was refused for another reason: $said"
+  echo "PASS: refuses an update signed with the old public key"
+fi
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c

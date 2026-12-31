@@ -88,5 +88,18 @@ Kotlin and Jetpack Compose with Material 3, and no libraries beyond AndroidX.
   attached to each release.
 
 Builds are made by the [Dayline APK workflow](.github/workflows/dayline-apk.yml) on
-every push to this repo, and pushes to `main` become the latest release. Doable, Dayline and Jotter are signed with the same sideload key
-(`signing/sideload.keystore`), so they can share data with each other later on.
+every push to this repo, and pushes to `main` become the latest release.
+
+### Signing
+
+Android takes an update only from the key that signed the installed app.
+`signing/sideload.keystore` is public, so published builds are signed with a private key,
+`signing/release.p12`, which is locked with the `RELEASE_KEY_PASSWORD` repository secret.
+`signing/rotation.lineage` tells phones that it took over from the public key, so installed
+copies update in place. Android 8 can't read that record and still goes by the public key.
+
+To set it up once: add a `RELEASE_KEY_PASSWORD` secret (a random password of at least 20
+characters), then run the
+[Signing key](https://github.com/Akrishna87/dayline/actions/workflows/signing-key.yml) workflow.
+Until then, builds are signed with the public key. Keep a copy of the password: without it, or
+with a different key, installed copies can't be updated.
