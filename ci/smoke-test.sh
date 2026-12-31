@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the Android emulator job: adds an event in plain words, makes it repeat weekly,
 # adds an all-day event, deletes one occurrence, tries the week view, adds a calendar, searches, and switches to the dark theme.
-# Usage: smoke-test.sh <apk> <output dir>
+# Usage: smoke-test.sh <apk> <output dir> [the previous release's apk, to update from]
 set -euo pipefail
 
 APK="$1"
@@ -64,7 +64,14 @@ wait_for() { # wait_for <dump name> <grep -E pattern> <seconds> <what>
 hide_keyboard() { if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi; }
 
 adb wait-for-device
-adb install -r "$APK"
+if [ -f "${3:-}" ]; then
+  echo "--- Updating from the previous release"
+  adb install "$3"
+  adb shell am start -W -n "$PKG/.MainActivity"
+  sleep 5
+  adb shell am force-stop "$PKG"
+fi
+adb install -r "$APK" || fail "it doesn't install over the previous release"
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
@@ -96,6 +103,8 @@ tap new-ready "Save"
 wait_for month-saved 'text="Team lunch"' 10 "the new event isn't on its day"
 grep -Eq '1:00 PM – 2:00 PM|13:00 – 14:00' "$OUT/month-saved.xml" || fail "the event isn't at 1pm for an hour"
 shot 3-month-event
+adb shell dumpsys alarm > "$OUT/alarms.txt"
+grep -q "$PKG.REMIND" "$OUT/alarms.txt" || fail "no alarm is set for the event's reminder"
 echo "PASS: plain-words event"
 
 echo "--- Schedule, and making it repeat"

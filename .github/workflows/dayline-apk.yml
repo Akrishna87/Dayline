@@ -44,6 +44,8 @@ jobs:
         with:
           name: Dayline-apk
           path: apk
+      - name: Get the current release, to test updating from it
+        run: curl -fsSL -o apk/previous.apk "https://github.com/$GITHUB_REPOSITORY/releases/download/dayline-latest/Dayline.apk" || rm -f apk/previous.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -58,7 +60,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none
-          script: bash ci/smoke-test.sh apk/Dayline.apk smoke-out
+          script: bash ci/smoke-test.sh apk/Dayline.apk smoke-out apk/previous.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -66,6 +68,8 @@ jobs:
           path: smoke-out
 
   publish:
+    # Only main: a push to any other branch would replace the release people download.
+    if: github.ref == 'refs/heads/main'
     needs: [build, smoke-test]
     runs-on: ubuntu-latest
     permissions:

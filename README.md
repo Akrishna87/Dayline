@@ -86,5 +86,5 @@ Kotlin and Jetpack Compose with Material 3, and no libraries beyond AndroidX.
   attached to each release.
 
 Builds are made by the [Dayline APK workflow](.github/workflows/dayline-apk.yml) on
-every push to this repo. Doable, Dayline and Jotter are signed with the same sideload key
+every push to this repo, and pushes to `main` become the latest release. Doable, Dayline and Jotter are signed with the same sideload key
 (`signing/sideload.keystore`), so they can share data with each other later on.
