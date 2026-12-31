@@ -54,6 +54,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -124,7 +125,7 @@ fun TimeGrid(days: List<LocalDate>, data: Data) {
         Row(Modifier.fillMaxWidth().padding(end = 4.dp)) {
             Box(Modifier.width(gutter)) {
                 if (data.settings.showWeekNumbers) {
-                    Text("W${Dates.weekNumber(days.first())}", Modifier.align(Alignment.Center), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("W${Dates.weekNumber(days[days.size / 2])}", Modifier.align(Alignment.Center), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             for (d in days) {
@@ -234,13 +235,16 @@ fun TimeGrid(days: List<LocalDate>, data: Data) {
                                     .pointerInput(p.o.event.id, p.o.day) {
                                         detectTapGestures { nav.push(Page.EventPage(p.o.event.id, p.o.day)) }
                                     }
-                                    .pointerInput(p.o.event.id, p.o.day, colWidth) {
+                                    // Keyed on the event itself: a drag must move it as it is now, not as it was when first drawn.
+                                    .pointerInput(p.o, days, colWidth) {
                                         val colPx = colWidth.toPx()
                                         detectDragGesturesAfterLongPress(
                                             onDragEnd = {
                                                 // 15-minute steps up and down, whole days across.
                                                 val minutes = ((dragY / hourPx) * 60 / 15).roundToInt() * 15L
-                                                val dayShift = (dragX / colPx).roundToInt().toLong()
+                                                // Columns can skip days (hidden weekends), so go by the day dropped on.
+                                                val target = days[(days.indexOf(d) + (dragX / colPx).roundToInt()).coerceIn(days.indices)]
+                                                val dayShift = ChronoUnit.DAYS.between(d, target)
                                                 dragX = 0f
                                                 dragY = 0f
                                                 if (minutes != 0L || dayShift != 0L) moving = p.o to (minutes + dayShift * 1440)
@@ -284,7 +288,8 @@ fun TimeGrid(days: List<LocalDate>, data: Data) {
             val delta = Duration.ofMinutes(minutes)
             val start = java.time.LocalDateTime.of(o.day, e.start ?: LocalTime.MIDNIGHT).plus(delta)
             val end = java.time.LocalDateTime.of(o.day.plusDays(e.spanDays), e.end ?: (e.start ?: LocalTime.MIDNIGHT).plusHours(1)).plus(delta)
-            val changed = e.copy(date = start.toLocalDate(), endDate = end.toLocalDate(), start = start.toLocalTime(), end = end.toLocalTime())
+            val changed = e.copy(date = start.toLocalDate(), endDate = end.toLocalDate(), start = start.toLocalTime(), end = end.toLocalTime(),
+                rule = e.rule?.moved(o.day, start.toLocalDate()))
             val split = Store.saveOccurrence(e, o.day, changed, scope)
             messages.offerUndo("Event moved") { Store.restoreEvent(e, split) }
         }

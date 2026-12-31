@@ -107,7 +107,8 @@ fun EventPage(page: Page.EventPage, data: Data) {
         return
     }
     // The occurrence being edited (for a repeating event, the one that was tapped).
-    val day = page.day ?: original?.date
+    // A one-off event only has its own date; an old notification can still carry the date it moved from.
+    val day = if (original?.rule == null) original?.date else page.day ?: original.date
     val initial = remember(page.id) {
         val o = original
         when {
@@ -450,6 +451,7 @@ fun EventPage(page: Page.EventPage, data: Data) {
     when (picking) {
         Picking.START_DATE -> DatePickDialog(date, { d ->
             val span = ChronoUnit.DAYS.between(date, endDate).coerceAtLeast(0)
+            rule = rule?.moved(date, d)
             date = d
             endDate = d.plusDays(span)
         }) { picking = null }
@@ -467,7 +469,11 @@ fun EventPage(page: Page.EventPage, data: Data) {
             start = t
             lastStart = t
         }) { picking = null }
-        Picking.END_TIME -> TimePickDialog(end ?: Dates.defaultEnd(start ?: lastStart), clock.is24Hour, { t -> end = t }) { picking = null }
+        Picking.END_TIME -> TimePickDialog(end ?: Dates.defaultEnd(start ?: lastStart), clock.is24Hour, { t ->
+            end = t
+            // Ending before it starts means the next day ("10pm to 2am").
+            if (endDate == date && start?.let { t.isBefore(it) } == true) endDate = date.plusDays(1)
+        }) { picking = null }
         null -> {}
     }
     if (customRepeat) RuleDialog(effRule, effDate, onDone = { rule = it }, onDismiss = { customRepeat = false })

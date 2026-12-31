@@ -1,11 +1,9 @@
 package io.github.akrishna87.dayline.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,8 +36,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -137,8 +133,6 @@ val KitShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-/** A colour blended toward another: `soft(accent, card, 0.88)` is a light tint of the accent. */
-fun blend(a: Color, b: Color, t: Float): Color = lerp(a, b, t)
 
 /** A soft drop shadow for cards and floating things. */
 @Composable
@@ -229,32 +223,7 @@ fun IconTile(icon: ImageVector, hue: Color, size: Dp = 34.dp) {
     }
 }
 
-/** A tinted pill: labels, dates, counts. */
-@Composable
-fun TintChip(text: String, hue: Color, modifier: Modifier = Modifier, icon: ImageVector? = null) {
-    val (bg, fg) = tileColors(hue)
-    Row(
-        modifier.clip(CircleShape).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) Icon(icon, null, Modifier.size(12.dp), tint = fg)
-        if (icon != null) Box(Modifier.width(4.dp))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
-    }
-}
 
-/** A grey pill for quieter facts. */
-@Composable
-fun QuietChip(text: String, modifier: Modifier = Modifier) {
-    val k = LocalKit.current
-    Text(
-        text,
-        modifier.clip(CircleShape).background(k.chip).padding(horizontal = 8.dp, vertical = 2.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = k.sub,
-        maxLines = 1,
-    )
-}
 
 /** One tab in the floating bar. */
 data class NavItem(val label: String, val icon: ImageVector)
@@ -310,20 +279,6 @@ fun KitFab(label: String, icon: ImageVector, onClick: () -> Unit) {
     ) { Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimary) }
 }
 
-/** A ring that fills as [progress] goes from 0 to 1, with [content] in the middle. */
-@Composable
-fun ProgressRing(progress: Float, size: Dp, stroke: Dp, color: Color, track: Color, content: @Composable BoxScope.() -> Unit = {}) {
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size)) {
-            val w = stroke.toPx()
-            val inset = w / 2
-            val arcSize = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w)
-            drawArc(track, 0f, 360f, false, Offset(inset, inset), arcSize, style = Stroke(w))
-            if (progress > 0f) drawArc(color, -90f, 360f * progress.coerceIn(0f, 1f), false, Offset(inset, inset), arcSize, style = Stroke(w, cap = StrokeCap.Round))
-        }
-        content()
-    }
-}
 
 /** A row of choices in a grey capsule, the chosen one raised in white. */
 @Composable

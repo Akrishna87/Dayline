@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,20 +25,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,8 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.akrishna87.dayline.LaunchRequest
@@ -65,8 +55,10 @@ import io.github.akrishna87.dayline.Reminders
 import io.github.akrishna87.dayline.Store
 import io.github.akrishna87.dayline.model.Data
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
@@ -114,7 +106,7 @@ class Nav(view: io.github.akrishna87.dayline.model.CalendarView) {
     fun newEventAt(day: LocalDate, time: java.time.LocalTime) = push(Page.EventPage(io.github.akrishna87.dayline.model.newId(), null, isNew = true, startDay = day, startTime = time))
 
     fun push(page: Page) {
-        pages.add(page)
+        if (pages.lastOrNull() != page) pages.add(page)
     }
 
     fun pop() {
@@ -192,10 +184,12 @@ private fun AppContent(data: Data) {
                 is LaunchRequest.OpenDay -> { nav.pages.clear(); nav.tab = Tab.CALENDAR; nav.select(request.day) }
                 is LaunchRequest.NewEvent -> nav.newEvent(request.day)
                 is LaunchRequest.ImportIcs -> {
-                    val events = runCatching {
-                        val text = context.contentResolver.openInputStream(request.uri)!!.use { it.readBytes().decodeToString() }
-                        io.github.akrishna87.dayline.model.Ics.import(text, Store.data.value.allCalendars.first().id)
-                    }.getOrNull()
+                    val events = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val text = context.contentResolver.openInputStream(request.uri)!!.use { it.readBytes().decodeToString() }
+                            io.github.akrishna87.dayline.model.Ics.import(text, Store.data.value.allCalendars.first().id)
+                        }.getOrNull()
+                    }
                     if (events.isNullOrEmpty()) messages.show("No events found in that file") else importing = events
                 }
                 null -> {}

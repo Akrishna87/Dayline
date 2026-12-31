@@ -16,18 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.EventAvailable
-import androidx.compose.material.icons.rounded.ViewDay
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +75,6 @@ fun CalendarScreen(data: Data, padding: PaddingValues) {
     val nav = LocalNav.current
     val today = LocalClock.current.today
     val view = nav.view
-    var viewMenu by remember { mutableStateOf(false) }
     var jumping by remember { mutableStateOf(false) }
     val days = if (view == CalendarView.MONTH) emptyList() else daysFor(view, nav.selected, data)
     val shown = if (view == CalendarView.MONTH) nav.month else YearMonth.from(days.firstOrNull() ?: nav.selected)
@@ -211,7 +203,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MonthBody(data: Data,
         for (week in grid) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (data.settings.showWeekNumbers) {
-                    Text(Dates.weekNumber(week.first()).toString(), Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall,
+                    Text(Dates.weekNumber(week[week.size / 2]).toString(), Modifier.width(24.dp), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
                 }
                 for (day in week) {

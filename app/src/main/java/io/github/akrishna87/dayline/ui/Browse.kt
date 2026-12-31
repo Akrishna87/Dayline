@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -45,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -69,6 +72,9 @@ import io.github.akrishna87.dayline.model.Occurrence
 import io.github.akrishna87.dayline.model.Recurrence
 import io.github.akrishna87.dayline.model.ReminderChoices
 import io.github.akrishna87.dayline.model.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.ui.graphics.Color
@@ -247,6 +253,7 @@ fun SettingsPage(data: Data) {
     val messages = LocalMessages.current
     val context = LocalContext.current
     val s = data.settings
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     var restoring by remember { mutableStateOf<Data?>(null) }
     var reminderMenu by remember { mutableStateOf(false) }
@@ -261,11 +268,14 @@ fun SettingsPage(data: Data) {
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) messages.show(if (Backup.export(context, uri)) "Backup saved" else "Couldn't save the backup")
+        if (uri != null) scope.launch {
+            val saved = withContext(Dispatchers.IO) { Backup.export(context, uri) }
+            messages.show(if (saved) "Backup saved" else "Couldn't save the backup")
+        }
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val d = Backup.read(context, uri)
+        if (uri != null) scope.launch {
+            val d = withContext(Dispatchers.IO) { Backup.read(context, uri) }
             if (d == null) messages.show("That file isn't a Dayline backup") else restoring = d
         }
     }
@@ -466,7 +476,7 @@ fun ImportDialog(events: List<Event>, data: Data, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(if (events.size == 1) "Add 1 event" else "Add ${events.size} events") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 val first = events.minOf { it.date }
                 val last = events.maxOf { it.date }
                 Text(
